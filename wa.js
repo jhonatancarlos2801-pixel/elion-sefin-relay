@@ -9,7 +9,9 @@ let B = null;                 // módulo Baileys (carregado sob demanda: se falt
 let sock = null, status = 'desconectado', qr = null, erro = null, eu = null, ligando = false, religar = null;
 let callback = null;          // { url, token } informado pelo sistema a cada pedido
 let permitidos = new Set();   // números canônicos 55 + DDD + 8 últimos dígitos
+let lidsPermitidos = new Map(); // código LID → telefone (dos contatos que já falaram com o sistema)
 const recentes = [];          // ids já repassados (evita duplicar)
+const diag = { recebidas: 0, repassadas: 0, ignoradas: 0, ult_ignorada: null, ult_callback: null, ult_mensagem: null }; // conferência de saúde (sem conteúdo)
 
 const canon = d => { d = String(d || '').replace(/\D/g, ''); if (!d.startsWith('55') || d.length < 12) d = `55${d}`; return `55${d.slice(2, 4)}${d.slice(-8)}`; };
 const numeroDoJid = j => String(j || '').split('@')[0].split(':')[0];
@@ -23,8 +25,10 @@ async function carregar() {
 async function avisar(evento) {
   if (!callback?.url || !callback?.token) return;
   try {
-    await fetch(callback.url, { method: 'POST', headers: { authorization: `Bearer ${callback.token}`, 'content-type': 'application/json' }, body: JSON.stringify(evento), signal: AbortSignal.timeout(60000) });
-  } catch (e) { console.error('callback', e.message); }
+    const r = await fetch(callback.url, { method: 'POST', headers: { authorization: `Bearer ${callback.token}`, 'content-type': 'application/json' }, body: JSON.stringify(evento), signal: AbortSignal.timeout(60000) });
+    if (evento.tipo === 'mensagem') diag.ult_callback = { status: r.status, em: new Date().toISOString() };
+    if (!r.ok) console.error('callback', r.status);
+  } catch (e) { console.error('callback', e.message); if (evento.tipo === 'mensagem') diag.ult_callback = { status: 0, erro: e.message, em: new Date().toISOString() }; }
 }
 
 function textoDe(msg) {
@@ -89,9 +93,14 @@ async function ligar() {
           let jid = m.key.remoteJid || '';
           if (jid.endsWith('@g.us') || jid === 'status@broadcast' || jid.endsWith('@newsletter')) continue;
           // contas com LID: o telefone vem no campo alternativo
-          const pn = jid.endsWith('@lid') ? (m.key.remoteJidAlt || m.key.senderPn || m.key.participantPn || '') : jid;
+          diag.recebidas++;
+          // contas com LID (o WhatsApp está trocando o número por um código): busca o telefone no campo alternativo ou no mapa do próprio WhatsApp
+          let pn = jid.endsWith('@lid') ? (m.key.remoteJidAlt || m.key.senderPn || m.key.participantPn || m.key.participantAlt || '') : jid;
+          if (!pn && jid.endsWith('@lid')) { try { pn = (await este.signalRepository?.lidMapping?.getPNForLID?.(jid)) || ''; } catch { pn = ''; } }
+          if (!pn && jid.endsWith('@lid') && lidsPermitidos.has(jid.split('@')[0].split(':')[0])) pn = lidsPermitidos.get(jid.split('@')[0].split(':')[0]);
           const numero = numeroDoJid(pn);
-          if (!numero || !permitidos.has(canon(numero))) continue; // fora da lista: ignora em silêncio (nem marca como lido)
+          if (!numero || !permitidos.has(canon(numero))) { diag.ignoradas++; diag.ult_ignorada = { em: new Date().toISOString(), lid: jid.endsWith('@lid'), sem_telefone: !numero }; continue; } // fora da lista: ignora em silêncio
+          diag.repassadas++; diag.ult_mensagem = new Date().toISOString();
           if (recentes.includes(m.key.id)) continue;
           recentes.push(m.key.id); if (recentes.length > 500) recentes.shift();
           const x0 = m.message.ephemeralMessage?.message || m.message;
@@ -140,6 +149,7 @@ function svgParaPng(svg) {
 async function atender(p) {
   if (p.cb?.url && p.cb?.token) callback = { url: String(p.cb.url), token: String(p.cb.token) };
   if (Array.isArray(p.permitidos)) permitidos = new Set(p.permitidos.map(canon));
+  if (Array.isArray(p.lids)) lidsPermitidos = new Map(p.lids.filter(x => x && x.lid && x.tel).map(x => [String(x.lid).split('@')[0].split(':')[0], String(x.tel)]));
   // sessão já autenticada e desligada (ex.: serviço reiniciou): religa sozinho — só se não houver religação agendada
   if (!sock && !ligando && !religar && sessaoSalva() && p.acao !== 'desconectar') ligar();
   switch (p.acao) {
@@ -149,7 +159,7 @@ async function atender(p) {
         let foto = null; try { foto = await sock.profilePictureUrl(`${n.slice(0, 4)}9${n.slice(4)}@s.whatsapp.net`, 'image'); } catch { try { foto = await sock.profilePictureUrl(`${n}@s.whatsapp.net`, 'image'); } catch { foto = null; } }
         contatos.push({ numero: n, foto });
       }
-      return { status, qr, erro, eu, contatos, precisa_sessao: !sock && !ligando && !sessaoSalva() };
+      return { status, qr, erro, eu, contatos, precisa_sessao: !sock && !ligando && !sessaoSalva(), diag };
     }
     case 'conectar': {
       if (!sock && !ligando && !religar) { ligar(); await new Promise(r => setTimeout(r, 3000)); }
