@@ -30,7 +30,7 @@ http.createServer((req, res) => {
   if (req.method === 'GET' && req.url === '/saude') return json(res, 200, { ok: true });
   if (req.method !== 'POST') return json(res, 405, { erro: 'Use POST.' });
   const partes = []; let tam = 0;
-  req.on('data', d => { tam += d.length; if (tam > 2_000_000) req.destroy(); else partes.push(d); });
+  req.on('data', d => { tam += d.length; if (tam > 6_000_000) req.destroy(); else partes.push(d); });
   req.on('end', () => {
     const raw = Buffer.concat(partes);
     if (!verificar(req, raw)) return json(res, 401, { erro: 'Assinatura inválida.' });

@@ -191,7 +191,8 @@ async function atender(p) {
       return { status };
     }
     case 'enviar':
-    case 'enviar_imagem': {
+    case 'enviar_imagem':
+    case 'enviar_documento': {
       if (!sock || status !== 'conectado') throw new Error('WhatsApp não conectado.');
       const n = String(p.para || '').replace(/\D/g, '');
       if (!permitidos.has(canon(n))) throw new Error('Número fora da lista permitida.');
@@ -201,7 +202,13 @@ async function atender(p) {
         for (const t of tent) { try { const [r] = await sock.onWhatsApp(t); if (r?.exists) { jid = r.jid; break; } } catch { /* próximo */ } }
       }
       if (!jid) throw new Error('Esse número não tem WhatsApp.');
-      const msg = p.acao === 'enviar_imagem'
+      let msg;
+      if (p.acao === 'enviar_documento') {
+        const buf = Buffer.from(String(p.pdf || ''), 'base64');
+        if (buf.length < 100 || buf.subarray(0, 4).toString('latin1') !== '%PDF') throw new Error('PDF inválido.');
+        const nome = String(p.nome || 'documento.pdf').replace(/[^\w .ºª()-]/g, '').slice(0, 80) || 'documento.pdf';
+        msg = { document: buf, mimetype: 'application/pdf', fileName: nome, caption: String(p.legenda || '').slice(0, 1000) };
+      } else msg = p.acao === 'enviar_imagem'
         ? { image: svgParaPng(String(p.svg || '')), caption: String(p.legenda || '').slice(0, 1000), mimetype: 'image/png' }
         : { text: String(p.texto || '').slice(0, 4000) };
       const r = await sock.sendMessage(jid, msg);
