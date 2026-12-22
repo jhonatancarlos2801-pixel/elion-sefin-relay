@@ -89,9 +89,13 @@ async function ligar() {
       if (type !== 'notify') return;
       for (const m of messages) {
         try {
-          if (m.key.fromMe || !m.message) continue;
+          if (m.key.fromMe) continue;
           let jid = m.key.remoteJid || '';
           if (jid.endsWith('@g.us') || jid === 'status@broadcast' || jid.endsWith('@newsletter')) continue;
+          if (!m.message) { // chegou mas não deu para abrir (chave da conversa perdida): conta e reinicia a conexão para renegociar
+            diag.sem_conteudo = (diag.sem_conteudo || 0) + 1; diag.ult_sem_conteudo = { em: new Date().toISOString(), stub: m.messageStubType ?? null, param: (m.messageStubParameters || []).join(' ').slice(0, 120) };
+            continue;
+          }
           // contas com LID: o telefone vem no campo alternativo
           diag.recebidas++;
           // contas com LID (o WhatsApp está trocando o número por um código): busca o telefone no campo alternativo ou no mapa do próprio WhatsApp
@@ -180,6 +184,13 @@ async function atender(p) {
       fs.mkdirSync(PASTA, { recursive: true });
       for (const [f, c] of Object.entries(a)) if (/^[\w.\-]+$/.test(f) && typeof c === 'string') fs.writeFileSync(`${PASTA}/${f}`, c);
       ligar(); await new Promise(r => setTimeout(r, 4000));
+      return { status, eu };
+    }
+    case 'reiniciar': { // fecha a conexão SEM sair da conta e liga de novo (destrava conexão "zumbi")
+      const s0 = sock;
+      if (s0) { try { s0.end(new Error('reinício pedido pelo sistema')); } catch { /* já caiu */ } }
+      else if (!ligando && !religar && sessaoSalva()) ligar();
+      await new Promise(r => setTimeout(r, 6000));
       return { status, eu };
     }
     case 'desconectar': {
